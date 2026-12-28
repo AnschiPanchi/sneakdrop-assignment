@@ -1,6 +1,6 @@
 const Hold = require('../models/Hold');
 
-const HOLD_DURATION_MS = 5 * 60 * 1000; // 5 minutes
+const HOLD_DURATION_MS = 20 * 1000; // 20 seconds (testing)
 
 const getActiveHold = async (userId) => {
   return await Hold.findOne({
@@ -17,19 +17,19 @@ const createHold = async (userId, session) => {
   return hold;
 };
 
-// Only transitions if still HELD — prevents double-purchasing
+// Only transitions if still HELD and not expired — prevents double-purchasing
 const purchaseHold = async (holdId, session) => {
   return await Hold.findOneAndUpdate(
-    { _id: holdId, status: 'HELD' },
+    { _id: holdId, status: 'HELD', expiresAt: { $gt: new Date() } },
     { status: 'PURCHASED', purchasedAt: new Date() },
     { new: true, session }
   );
 };
 
-// Only transitions if still HELD — idempotent expiry
+// Only transitions if still HELD and expired — idempotent expiry
 const expireHold = async (holdId, session) => {
   return await Hold.findOneAndUpdate(
-    { _id: holdId, status: 'HELD' },
+    { _id: holdId, status: 'HELD', expiresAt: { $lte: new Date() } },
     { status: 'EXPIRED' },
     { new: true, session }
   );

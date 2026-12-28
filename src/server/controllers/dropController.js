@@ -4,12 +4,15 @@ const Hold = require('../models/Hold');
 const inventoryService = require('../services/inventoryService');
 const holdService = require('../services/holdService');
 const queueService = require('../services/queueService');
+const { runExpiryCheck } = require('../workers/expiryWorker');
 
 let getIO;
 const setGetIO = (fn) => { getIO = fn; };
 
 const getDropStatus = async (req, res, next) => {
   try {
+    await runExpiryCheck();
+
     const { userId } = req.query;
     const inventory = await inventoryService.getInventory();
 
@@ -52,6 +55,8 @@ const getDropStatus = async (req, res, next) => {
 };
 
 const buyDrop = async (req, res, next) => {
+  await runExpiryCheck();
+
   const session = await mongoose.startSession();
   session.startTransaction();
 

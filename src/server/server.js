@@ -77,8 +77,8 @@ const ensureReady = async () => {
       const Inventory = require('./models/Inventory');
       const existing = await Inventory.findOne();
       if (!existing) {
-        await new Inventory({ total: 20, available: 20 }).save();
-        console.log('Inventory seeded: 20 sneakers.');
+        await new Inventory({ total: 3, available: 3 }).save();
+        console.log('Inventory seeded: 3 sneakers.');
       }
     })().catch((err) => {
       initPromise = null;

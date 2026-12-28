@@ -92,6 +92,28 @@ export default function App() {
     return () => clearInterval(timer)
   }, [drop?.userStatus?.activeHold?.expiresAt, fetchDrop])
 
+  // Fallback polling for serverless environments where background workers/Socket.IO cannot push across instances
+  useEffect(() => {
+    const shouldPoll =
+      drop?.held > 0 ||
+      drop?.queueLength > 0 ||
+      Boolean(drop?.userStatus?.activeHold) ||
+      drop?.userStatus?.queuePosition != null
+
+    if (!shouldPoll) return
+
+    const poll = setInterval(() => {
+      fetchDrop()
+    }, 3000)
+    return () => clearInterval(poll)
+  }, [
+    drop?.held,
+    drop?.queueLength,
+    drop?.userStatus?.activeHold,
+    drop?.userStatus?.queuePosition,
+    fetchDrop,
+  ])
+
   // ── Actions ───────────────────────────────────────────────
 
   const selectUser = (id) => {
@@ -118,7 +140,7 @@ export default function App() {
     try {
       const res = await api.post('/drop/buy', { userId })
       if (res.data.status === 'HELD') {
-        setMsg({ text: 'Hold secured! Pay within 5 minutes.', ok: true })
+        setMsg({ text: 'Hold secured! Pay within 20 seconds.', ok: true })
       } else if (res.data.status === 'QUEUED') {
         setMsg({ text: `No stock — added to queue at position #${res.data.queuePosition}.`, ok: true })
       } else {
@@ -135,8 +157,10 @@ export default function App() {
     const holdId = drop?.userStatus?.activeHold?.holdId
     if (!holdId) return
     try {
-      await api.post('/payment/pay', { holdId })
-      setMsg({ text: 'Payment initiated, processing...', ok: true })
+      const res = await api.post('/payment/pay', { holdId })
+      setMsg({ text: res.data.message || 'Payment initiated, processing...', ok: true })
+      fetchDrop()
+      fetchUsers()
     } catch (e) {
       setMsg({ text: e.response?.data?.message || 'Payment error', ok: false })
     }
@@ -154,7 +178,7 @@ export default function App() {
   return (
     <div>
       <h1>SneakDrop</h1>
-      <p>Limited stock — 20 pairs only. No more, no less.</p>
+      <p>Limited stock — {drop?.total ?? 3} pairs only. No more, no less.</p>
 
       <hr />
 

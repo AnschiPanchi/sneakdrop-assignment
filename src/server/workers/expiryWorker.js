@@ -1,9 +1,12 @@
 const mongoose = require('mongoose');
+const Hold = require('../models/Hold');
+const User = require('../models/User');
 const holdService = require('../services/holdService');
 const queueService = require('../services/queueService');
 const inventoryService = require('../services/inventoryService');
 
 let io;
+let runningCheck = null;
 
 const setIO = (socketIO) => {
   io = socketIO;
@@ -21,21 +24,42 @@ const processExpiredHold = async (expiredHold) => {
       return;
     }
 
-    const nextInQueue = await queueService.claimNextWaiting(session);
+    let promotedHold = null;
+    let promotedUserId = null;
 
-    if (nextInQueue) {
-      const newHold = await holdService.createHold(nextInQueue.userId, session);
+    while (true) {
+      const nextInQueue = await queueService.claimNextWaiting(session);
+      if (!nextInQueue) break;
+
+      const user = await User.findById(nextInQueue.userId).session(session);
+      const existingHold = user
+        ? await Hold.findOne({
+            userId: nextInQueue.userId,
+            status: 'HELD',
+            expiresAt: { $gt: new Date() },
+          }).session(session)
+        : null;
+
+      if (user && user.purchasedCount < 2 && !existingHold) {
+        promotedHold = await holdService.createHold(nextInQueue.userId, session);
+        promotedUserId = nextInQueue.userId;
+        break;
+      }
+    }
+
+    if (promotedHold) {
       await session.commitTransaction();
 
-      console.log(`Hold expired. Promoted user ${nextInQueue.userId} → hold ${newHold._id}`);
+      console.log(`Hold expired. Promoted user ${promotedUserId} → hold ${promotedHold._id}`);
 
       if (io) {
-        io.to(`user:${nextInQueue.userId}`).emit('hold:update', {
+        io.to(`user:${promotedUserId}`).emit('hold:update', {
           status: 'HELD',
-          holdId: newHold._id,
-          expiresAt: newHold.expiresAt,
+          holdId: promotedHold._id,
+          expiresAt: promotedHold.expiresAt,
         });
         io.emit('queue:update');
+        io.emit('inventory:update');
       }
     } else {
       await inventoryService.incrementAvailable(session);
@@ -53,14 +77,22 @@ const processExpiredHold = async (expiredHold) => {
 };
 
 const runExpiryCheck = async () => {
-  try {
-    const expiredHolds = await holdService.findExpiredHolds();
-    for (const hold of expiredHolds) {
-      await processExpiredHold(hold);
+  if (runningCheck) return runningCheck;
+
+  runningCheck = (async () => {
+    try {
+      const expiredHolds = await holdService.findExpiredHolds();
+      for (const hold of expiredHolds) {
+        await processExpiredHold(hold);
+      }
+    } catch (err) {
+      console.error('Expiry worker error:', err.message);
+    } finally {
+      runningCheck = null;
     }
-  } catch (err) {
-    console.error('Expiry worker error:', err.message);
-  }
+  })();
+
+  return runningCheck;
 };
 
 const startExpiryWorker = () => {
@@ -68,4 +100,4 @@ const startExpiryWorker = () => {
   setInterval(runExpiryCheck, 2000);
 };
 
-module.exports = { startExpiryWorker, setIO };
+module.exports = { startExpiryWorker, runExpiryCheck, setIO };

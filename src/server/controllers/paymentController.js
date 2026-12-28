@@ -1,11 +1,14 @@
 const Hold = require('../models/Hold');
 const paymentService = require('../services/paymentService');
+const { runExpiryCheck } = require('../workers/expiryWorker');
 
 let getIO;
 const setGetIO = (fn) => { getIO = fn; };
 
 const initiatePay = async (req, res, next) => {
   try {
+    await runExpiryCheck();
+
     const { holdId } = req.body;
 
     if (!holdId) return res.status(400).json({ success: false, message: 'holdId is required.' });
@@ -17,8 +20,17 @@ const initiatePay = async (req, res, next) => {
 
     const { eventId } = await paymentService.initiatePayment(holdId, hold.userId);
 
-    // Simulate async payment — in production the payment provider calls the webhook
-    const delay = Math.floor(Math.random() * 2000) + 500;
+    // Simulate async payment — in serverless mode, complete before returning so runtime doesn't freeze early
+    const delay = Math.floor(Math.random() * 1500) + 500;
+    if (process.env.VERCEL) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      const result = await paymentService.processWebhook(eventId, holdId, 'SUCCESS', getIO);
+      if (result.payment?.status === 'FAILED') {
+        return res.status(409).json({ success: false, message: 'Hold expired before payment completed.' });
+      }
+      return res.json({ success: true, message: 'Payment completed.', eventId, holdId });
+    }
+
     setTimeout(async () => {
       try {
         await paymentService.processWebhook(eventId, holdId, 'SUCCESS', getIO);

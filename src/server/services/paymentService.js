@@ -44,7 +44,15 @@ const processWebhook = async (eventId, holdId, status, getIO) => {
   }
 
   if (status === 'SUCCESS') {
-    await completePurchase(holdId, payment.userId, getIO);
+    const completed = await completePurchase(holdId, payment.userId, getIO);
+    if (!completed) {
+      const latestHold = await Hold.findById(holdId);
+      if (!latestHold || latestHold.status !== 'PURCHASED') {
+        payment.status = 'FAILED';
+        payment.processedAt = new Date();
+        await payment.save();
+      }
+    }
   }
 
   return { alreadyProcessed: false, payment };
@@ -55,9 +63,9 @@ const completePurchase = async (holdId, userId, getIO) => {
   session.startTransaction();
 
   try {
-    // Atomic transition — returns null if already purchased (duplicate event)
+    // Atomic transition — only succeeds if still HELD and unexpired
     const hold = await Hold.findOneAndUpdate(
-      { _id: holdId, status: 'HELD' },
+      { _id: holdId, status: 'HELD', expiresAt: { $gt: new Date() } },
       { status: 'PURCHASED', purchasedAt: new Date() },
       { new: true, session }
     );

@@ -12,7 +12,7 @@ const seed = async () => {
     if (existing) {
       console.log('Inventory already seeded:', existing);
     } else {
-      const inventory = new Inventory({ total: 20, available: 20 });
+      const inventory = new Inventory({ total: 3, available: 3 });
       await inventory.save();
       console.log('Inventory seeded:', inventory);
     }
