@@ -3,7 +3,7 @@ import axios from 'axios'
 import { io } from 'socket.io-client'
 import './index.css'
 
-const socket = io('http://localhost:5000')
+const socket = io({ transports: ['websocket', 'polling'] })
 const api = axios.create({ baseURL: '/api' })
 
 function fmt(seconds) {
