@@ -1,6 +1,6 @@
 const Hold = require('../models/Hold');
 
-const HOLD_DURATION_MS = 20 * 1000; // 20 seconds (testing)
+const HOLD_DURATION_MS = 35 * 1000; // 35 seconds (testing)
 
 const getActiveHold = async (userId) => {
   return await Hold.findOne({

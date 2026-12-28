@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import axios from 'axios'
 import { io } from 'socket.io-client'
 import './index.css'
@@ -20,15 +20,32 @@ export default function App() {
   const [drop, setDrop] = useState(null)
   const [msg, setMsg] = useState({ text: '', ok: false })
   const [timeLeft, setTimeLeft] = useState(null)
+  const dropAbortRef = useRef(null)
+  const dropSeqRef = useRef(0)
 
   // ── Data fetching ─────────────────────────────────────────
 
   const fetchDrop = useCallback(async () => {
+    const seq = ++dropSeqRef.current
+    if (dropAbortRef.current) {
+      dropAbortRef.current.abort()
+    }
+    const controller = new AbortController()
+    dropAbortRef.current = controller
+
     try {
-      const res = await api.get('/drop', { params: userId ? { userId } : {} })
-      setDrop(res.data)
-    } catch {
-      setMsg({ text: 'Could not load drop status.', ok: false })
+      const res = await api.get('/drop', {
+        params: userId ? { userId } : {},
+        signal: controller.signal,
+      })
+      if (seq === dropSeqRef.current) {
+        setDrop(res.data)
+      }
+    } catch (err) {
+      if (axios.isCancel(err) || err.name === 'CanceledError') return
+      if (seq === dropSeqRef.current) {
+        setMsg({ text: 'Could not load drop status.', ok: false })
+      }
     }
   }, [userId])
 
@@ -117,8 +134,14 @@ export default function App() {
   // ── Actions ───────────────────────────────────────────────
 
   const selectUser = (id) => {
+    if (dropAbortRef.current) {
+      dropAbortRef.current.abort()
+    }
+    dropSeqRef.current += 1
     setUserId(id)
     localStorage.setItem('userId', id)
+    setDrop(prev => (prev ? { ...prev, userStatus: null } : prev))
+    setTimeLeft(null)
     setMsg({ text: '', ok: false })
   }
 
@@ -140,7 +163,7 @@ export default function App() {
     try {
       const res = await api.post('/drop/buy', { userId })
       if (res.data.status === 'HELD') {
-        setMsg({ text: 'Hold secured! Pay within 20 seconds.', ok: true })
+        setMsg({ text: 'Hold secured! Pay within 35 seconds.', ok: true })
       } else if (res.data.status === 'QUEUED') {
         setMsg({ text: `No stock — added to queue at position #${res.data.queuePosition}.`, ok: true })
       } else {
@@ -223,6 +246,7 @@ export default function App() {
 
       <h2>Your Status</h2>
       {!userId && <p>No user selected.</p>}
+      {userId && !us && <p>Loading status...</p>}
 
       {userId && us && (
         <div>
@@ -257,7 +281,7 @@ export default function App() {
       <button
         className="primary"
         onClick={buy}
-        disabled={!userId || hasHold || inQueue || atLimit}
+        disabled={!userId || !us || hasHold || inQueue || atLimit}
       >
         Buy sneaker
       </button>

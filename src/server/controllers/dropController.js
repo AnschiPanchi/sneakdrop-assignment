@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const Hold = require('../models/Hold');
+const Queue = require('../models/Queue');
 const inventoryService = require('../services/inventoryService');
 const holdService = require('../services/holdService');
 const queueService = require('../services/queueService');
@@ -14,14 +15,25 @@ const getDropStatus = async (req, res, next) => {
     await runExpiryCheck();
 
     const { userId } = req.query;
-    const inventory = await inventoryService.getInventory();
+    const now = new Date();
 
-    const heldCount = await Hold.countDocuments({
-      status: 'HELD',
-      expiresAt: { $gt: new Date() },
-    });
-    const soldCount = await Hold.countDocuments({ status: 'PURCHASED' });
-    const queueLength = await queueService.getQueueLength();
+    const [
+      inventory,
+      heldCount,
+      soldCount,
+      queueLength,
+      user,
+      activeHold,
+      queueEntry,
+    ] = await Promise.all([
+      inventoryService.getInventory(),
+      Hold.countDocuments({ status: 'HELD', expiresAt: { $gt: now } }),
+      Hold.countDocuments({ status: 'PURCHASED' }),
+      queueService.getQueueLength(),
+      userId ? User.findById(userId) : null,
+      userId ? holdService.getActiveHold(userId) : null,
+      userId ? queueService.getUserQueueEntry(userId) : null,
+    ]);
 
     const response = {
       total: inventory.total,
@@ -31,21 +43,23 @@ const getDropStatus = async (req, res, next) => {
       queueLength,
     };
 
-    if (userId) {
-      const user = await User.findById(userId);
-      if (user) {
-        const activeHold = await holdService.getActiveHold(userId);
-        const queueEntry = await queueService.getUserQueueEntry(userId);
-        const queuePosition = queueEntry ? await queueService.getQueuePosition(userId) : null;
-
-        response.userStatus = {
-          purchasedCount: user.purchasedCount,
-          activeHold: activeHold
-            ? { holdId: activeHold._id, status: activeHold.status, expiresAt: activeHold.expiresAt }
-            : null,
-          queuePosition,
-        };
+    if (user) {
+      let queuePosition = null;
+      if (queueEntry) {
+        const ahead = await Queue.countDocuments({
+          status: 'WAITING',
+          joinedAt: { $lt: queueEntry.joinedAt },
+        });
+        queuePosition = ahead + 1;
       }
+
+      response.userStatus = {
+        purchasedCount: user.purchasedCount,
+        activeHold: activeHold
+          ? { holdId: activeHold._id, status: activeHold.status, expiresAt: activeHold.expiresAt }
+          : null,
+        queuePosition,
+      };
     }
 
     res.json(response);
